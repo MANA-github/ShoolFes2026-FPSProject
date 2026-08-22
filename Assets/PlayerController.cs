@@ -4,6 +4,7 @@ public class PlayerController : MonoBehaviour
 {
     public float moveSpeed = 5f;
     public float sprintSpeed = 8f;
+    public float squatSpeed = 2f;
 
     public float jumpPower = 7f;
     public float gravity = -20f;
@@ -28,6 +29,11 @@ public class PlayerController : MonoBehaviour
         if (Input.GetKey(KeyCode.LeftShift))
         {
             currentSpeed = sprintSpeed;
+        }
+
+        if (Input.GetKey(KeyCode.LeftControl))
+        {
+            currentSpeed = squatSpeed;
         }
 
         if (controller.isGrounded)
