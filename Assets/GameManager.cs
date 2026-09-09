@@ -30,7 +30,7 @@ public class GameManager : MonoBehaviour
 
     public void StartMatch()
     {
-        SceneManager.LoadScene("Field");
+        SceneManager.LoadScene("testStage");
     }
 
     public void QuitGame()
