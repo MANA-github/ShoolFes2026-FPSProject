@@ -1,215 +1,85 @@
-using System.Collections;
 using TMPro;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
 public class ResultManager : MonoBehaviour
 {
-    [Header("UI")]
-    public TMP_Text resultText;
-
-    public TMP_Text roundText;
-
-    public TMP_Text scoreText;
-
-    public TMP_Text statusText;
-
-
-    [Header("Timing")]
-    public float resultDisplayTime = 3f;
-
-    public float finalResultDisplayTime = 5f;
-
-
-    private float elapsedTime = 0f;
-
-    private bool readySent = false;
-
-    private bool finalResultStarted = false;
-
+    private TMP_Text resultText;
+    private TMP_Text roundText;
+    private TMP_Text scoreText;
+    private TMP_Text statusText;
+    private bool clickArmed;
+    private bool readyClicked;
+    private bool returningToLobby;
+    private float nextReady;
 
     void Start()
     {
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+        Canvas canvas = MatchScreenUI.CreateCanvas(transform, "Match result", 100);
+        MatchScreenUI.Panel(canvas.transform, new Color(0.045f, 0.06f, 0.09f, 1f));
+        MatchScreenUI.Text(canvas.transform, "FIRST TO 2 WINS", 350, 28);
+        roundText = MatchScreenUI.Text(canvas.transform, "ROUND RESULT", 230, 40);
+        resultText = MatchScreenUI.Text(canvas.transform, "", 90, 88);
+        scoreText = MatchScreenUI.Text(canvas.transform, "", -80, 70);
+        statusText = MatchScreenUI.Text(canvas.transform, "", -260, 30);
         RefreshResult();
     }
 
-
     void Update()
     {
-        if (UdpNetworkClient.Instance == null)
+        if (returningToLobby) return;
+        RefreshResult();
+        UdpNetworkClient network = UdpNetworkClient.Instance;
+        if (network == null) return;
+
+        // Require a fresh press after releasing the last shot in the field.
+        if (!clickArmed)
         {
+            clickArmed = !Input.GetMouseButton(0);
             return;
         }
-
-
-        UdpNetworkClient network =
-            UdpNetworkClient.Instance;
-
-
-        /*
-         * MATCH_ENDはROUND_ENDの直後に
-         * 届く可能性がある。
-         *
-         * Resultシーン表示後に届いても
-         * Updateで検知できるようにする。
-         */
-        if (network.MatchFinished)
+        if (Input.GetMouseButtonDown(0))
         {
-            if (!finalResultStarted)
+            if (network.MatchFinished)
             {
-                finalResultStarted = true;
-
-                ShowFinalResult();
-
-                StartCoroutine(
-                    ReturnLobby()
-                );
+                returningToLobby = true;
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                network.PrepareForLobby();
+                SceneManager.LoadScene("Lobby");
+                return;
             }
-
-            return;
+            readyClicked = true;
         }
 
-
-        // --------------------------------------
-        // 通常ラウンド結果
-        // --------------------------------------
-
-        elapsedTime +=
-            Time.deltaTime;
-
-
-        if (!readySent &&
-            elapsedTime >= resultDisplayTime)
+        // Retry UDP readiness only after this player has explicitly clicked.
+        if (readyClicked && !network.MatchFinished && Time.unscaledTime >= nextReady)
         {
-            readySent = true;
-
-
-            statusText.text =
-                "Waiting for opponent...";
-
-
             network.SendRoundReady();
+            nextReady = Time.unscaledTime + 1f;
         }
     }
-
-
-    // ==========================================
-    // Round結果表示
-    // ==========================================
 
     void RefreshResult()
     {
-        UdpNetworkClient network =
-            UdpNetworkClient.Instance;
-
-
+        UdpNetworkClient network = UdpNetworkClient.Instance;
         if (network == null)
         {
-            Debug.LogError(
-                "UdpNetworkClientがありません"
-            );
-
+            statusText.text = "NO MATCH DATA";
             return;
         }
-
-
-        roundText.text =
-            $"ROUND {network.CurrentRound}";
-
-
-        scoreText.text =
-            $"{network.Player1Wins} - " +
-            $"{network.Player2Wins}";
-
-
-        // DRAW
-        if (network.RoundWinnerId == 0)
-        {
-            resultText.text =
-                "DRAW";
-
-            statusText.text =
-                "ROUND DRAW";
-
-            return;
-        }
-
-
-        // 自分が勝者
-        if (network.RoundWinnerId ==
-            network.PlayerId)
-        {
-            resultText.text =
-                "WIN";
-        }
-        else
-        {
-            resultText.text =
-                "LOSE";
-        }
-
-
-        statusText.text =
-            "NEXT ROUND...";
-    }
-
-
-    // ==========================================
-    // 最終Result
-    // ==========================================
-
-    void ShowFinalResult()
-    {
-        UdpNetworkClient network =
-            UdpNetworkClient.Instance;
-
-
-        if (network == null)
-        {
-            return;
-        }
-
-
-        roundText.text =
-            "MATCH RESULT";
-
-
-        scoreText.text =
-            $"{network.Player1Wins} - " +
-            $"{network.Player2Wins}";
-
-
-        if (network.MatchWinnerId ==
-            network.PlayerId)
-        {
-            resultText.text =
-                "VICTORY";
-        }
-        else
-        {
-            resultText.text =
-                "DEFEAT";
-        }
-
-
-        statusText.text =
-            "MATCH COMPLETE";
-    }
-
-
-    // ==========================================
-    // Lobbyへ
-    // ==========================================
-
-    IEnumerator ReturnLobby()
-    {
-        yield return new WaitForSeconds(
-            finalResultDisplayTime
-        );
-
-
-        SceneManager.LoadScene(
-            "Lobby"
-        );
+        bool final = network.MatchFinished;
+        roundText.text = final ? "MATCH RESULT" : $"ROUND {network.CurrentRound} RESULT";
+        scoreText.text = $"PLAYER 1   {network.Player1Wins}  -  {network.Player2Wins}   PLAYER 2";
+        int winner = final ? network.MatchWinnerId : network.RoundWinnerId;
+        resultText.text = winner == 0 ? "DRAW" : winner == network.PlayerId
+            ? (final ? "VICTORY" : "WIN") : (final ? "DEFEAT" : "LOSE");
+        resultText.color = winner == 0 ? Color.white : winner == network.PlayerId
+            ? new Color(0.3f, 0.85f, 0.75f) : new Color(1f, 0.45f, 0.4f);
+        statusText.text = final ? "CLICK TO RETURN TO LOBBY"
+            : readyClicked ? "WAITING FOR OPPONENT..."
+            : winner == 0 ? "DRAW - CLICK TO REMATCH" : "CLICK TO CONTINUE";
     }
 }

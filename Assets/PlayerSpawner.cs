@@ -33,7 +33,7 @@ public class PlayerSpawner : MonoBehaviour
 
 
         int playerId =
-            UdpNetworkClient.Instance.PlayerId;
+            UdpNetworkClient.Instance.IsOfflineTest ? 1 : UdpNetworkClient.Instance.PlayerId;
 
 
         Debug.Log(
@@ -120,6 +120,14 @@ public class PlayerSpawner : MonoBehaviour
             controller.enabled = true;
         }
 
+
+        if (UdpNetworkClient.Instance.IsOfflineTest)
+        {
+            player.gameObject.AddComponent<OfflineTestHUD>();
+            return;
+        }
+        if (player.GetComponent<PlayerReplication>() == null)
+            player.gameObject.AddComponent<PlayerReplication>();
 
         Debug.Log(
             $"Player{playerId}を " +

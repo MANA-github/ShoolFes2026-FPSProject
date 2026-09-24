@@ -22,15 +22,19 @@ public class AimController : MonoBehaviour
 
     void Start()
     {
-        hipPosition = weaponHolder.localPosition;
-        hipRotation = weaponHolder.localRotation;
+        if (weaponHolder != null)
+        {
+            hipPosition = weaponHolder.localPosition;
+            hipRotation = weaponHolder.localRotation;
+        }
 
         playerCamera.fieldOfView = normalFov;
-        reticle.SetActive(false);
+        if (reticle != null) reticle.SetActive(false);
     }
 
     void Update()
     {
+        if (!BattleIntro.ControlsEnabled) return;
         IsAiming = Input.GetMouseButton(1);
 
         UpdateFieldOfView();
@@ -51,6 +55,7 @@ public class AimController : MonoBehaviour
 
     void UpdateWeaponPosition()
     {
+        if (weaponHolder == null || aimPoint == null) return;
         Vector3 targetPosition =
             IsAiming ? aimPoint.localPosition : hipPosition;
 
@@ -72,6 +77,6 @@ public class AimController : MonoBehaviour
 
     void UpdateReticle()
     {
-        reticle.SetActive(IsAiming);
+        if (reticle != null) reticle.SetActive(IsAiming);
     }
 }

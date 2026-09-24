@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Sockets;
@@ -45,17 +46,37 @@ public class UdpNetworkClient : MonoBehaviour
     public float RemainingTime => remainingTime;
 
     // 内部状態
+    public int RoundToken { get; private set; }
+    public readonly Dictionary<int, NetworkPlayerState> PlayerStates = new Dictionary<int, NetworkPlayerState>();
+    private int positionSequence;
+    private int actionSequence;
+    public int LocalHp => PlayerStates.TryGetValue(PlayerId, out var state) ? state.Hp : 100;
+    public string SelectedPrimary { get; private set; } = "M4";
+    public bool IsMatching => isMatching;
+    public bool IsOfflineTest { get; private set; }
+    public int LocalSlot => PlayerStates.TryGetValue(PlayerId, out var local) ? local.Slot : 1;
+    public string LocalWeapon => PlayerStates.TryGetValue(PlayerId, out var local) ? local.Weapon : SelectedPrimary;
+    private readonly HashSet<string> receivedWeaponConfigs = new HashSet<string>();
+    private float nextConfigRequest;
+    public int LocalAmmo => PlayerStates.TryGetValue(PlayerId, out var state) ? state.Ammo : WeaponDefinitions.Get(SelectedPrimary).Capacity;
     private bool isMatching;
+    private bool inLobby;
     private bool roundPlaying;
+    public bool BattleStarted { get; private set; }
+    public float BattleCountdown { get; private set; } = -1f;
 
     // Awake
     void Awake()
     {
         if (Instance != null && Instance != this)
         {
+            // The Lobby scene's serialized button targets this temporary instance.
+            // Transfer the new UI to the persistent connection before destroying it.
+            Instance.BindLobbyUI(matchingButton, statusText, matchingOverlay);
             Destroy(gameObject);
             return;
         }
+        SelectedPrimary = PlayerPrefs.GetString("PrimaryWeapon", "M4") == "SMG" ? "SMG" : "M4";
         Instance = this;
         DontDestroyOnLoad(gameObject);
     }
@@ -63,8 +84,7 @@ public class UdpNetworkClient : MonoBehaviour
     // Start
     void Start()
     {
-        client = new UdpClient();
-        _ = ReceiveLoop();
+
         if (matchingOverlay != null)
         {
             matchingOverlay.SetActive(false);
@@ -80,11 +100,60 @@ public class UdpNetworkClient : MonoBehaviour
         {
             HandleServerMessage(message);
         }
+        if ((isMatching || roundPlaying) && receivedWeaponConfigs.Count < 4 && Time.unscaledTime >= nextConfigRequest)
+        {
+            SendMessageToServer("WEAPON_CONFIG_REQUEST");
+            nextConfigRequest = Time.unscaledTime + 0.5f;
+        }
+        if (!BattleStarted && BattleCountdown > 0f)
+            BattleCountdown = Mathf.Max(0f, BattleCountdown - Time.unscaledDeltaTime);
         // UI表示用ローカルタイマー
-        if (roundPlaying && !MatchFinished && remainingTime > 0f)
+        if (roundPlaying && BattleStarted && !MatchFinished && remainingTime > 0f)
         {
             remainingTime = Mathf.Max(0f, remainingTime - Time.deltaTime);
         }
+    }
+
+    public void SelectPrimary(string code)
+    {
+        if (isMatching || roundPlaying || (code != "M4" && code != "SMG")) return;
+        SelectedPrimary = code;
+        PlayerPrefs.SetString("PrimaryWeapon", code);
+        PlayerPrefs.Save();
+    }
+
+    public void StartOfflineTest()
+    {
+        if (isMatching || roundPlaying) return;
+        PrepareForLobby();
+        ResetMatchData();
+        IsOfflineTest = true;
+        LoadSceneIfNeeded("testStage");
+    }
+
+    public void PrepareForLobby()
+    {
+        ProjectileVisual.ClearAll();
+        IsOfflineTest = false;
+        inLobby = true;
+        isMatching = false;
+        roundPlaying = false;
+        BattleStarted = false;
+        StopAllCoroutines();
+        while (receivedMessages.TryDequeue(out _)) { }
+    }
+
+    void BindLobbyUI(Button button, TMP_Text text, GameObject overlay)
+    {
+        if (button == null) return;
+        if (matchingButton != null) matchingButton.onClick.RemoveListener(StartMatching);
+        matchingButton = button;
+        statusText = text;
+        matchingOverlay = overlay;
+        matchingButton.onClick.AddListener(StartMatching);
+        matchingButton.interactable = true;
+        if (matchingOverlay != null) matchingOverlay.SetActive(false);
+        if (statusText != null) statusText.text = "Ready to match";
     }
 
     // Matching開始
@@ -94,7 +163,12 @@ public class UdpNetworkClient : MonoBehaviour
         {
             return;
         }
+        while (receivedMessages.TryDequeue(out _)) { }
+        IsOfflineTest = false;
+        if (client == null) { client = new UdpClient(); _ = ReceiveLoop(); }
+        receivedWeaponConfigs.Clear();
         ResetMatchData();
+        inLobby = false;
         isMatching = true;
         if (matchingOverlay != null)
         {
@@ -116,7 +190,7 @@ public class UdpNetworkClient : MonoBehaviour
     {
         while (isMatching)
         {
-            SendMessageToServer("CONNECT");
+            SendMessageToServer($"CONNECT,{SelectedPrimary}");
             yield return new WaitForSeconds(1.0f);
         }
     }
@@ -151,10 +225,42 @@ public class UdpNetworkClient : MonoBehaviour
     // サーバーメッセージ処理
     void HandleServerMessage(string message)
     {
-        Debug.Log($"Server -> {message}");
+        if (inLobby || IsOfflineTest) return;
+        if (!message.StartsWith("PLAYER_STATE,") && !message.StartsWith("PROJECTILE,")) Debug.Log($"Server -> {message}");
         string[] parts = message.Split(',');
         switch (parts[0])
         {
+            case "WEAPON_CONFIG":
+                if (WeaponDefinitions.Receive(parts)) receivedWeaponConfigs.Add(parts[1]);
+                break;
+            case "MELEE_SWING":
+                if (parts.Length == 3 && int.TryParse(parts[1], out int meleeRound) && meleeRound == RoundToken
+                    && int.TryParse(parts[2], out int attacker) && attacker == PlayerId)
+                    FindObjectOfType<WeaponController>()?.ShowKnifeSwing();
+                break;
+            case "INVALID_LOADOUT":
+                HandleMatchingError("武器選択が不正です", "Invalid loadout");
+                break;
+            case "PROJECTILE":
+                if (roundPlaying) ProjectileVisual.ReceiveFlight(parts, RoundToken);
+                break;
+            case "PROJECTILE_IMPACT":
+                if (roundPlaying) ProjectileVisual.ReceiveImpact(parts, RoundToken);
+                break;
+            case "PLAYER_STATE":
+                HandlePlayerState(parts);
+                break;
+            case "BATTLE_COUNTDOWN":
+                if (parts.Length >= 3 && int.TryParse(parts[1], out int preparingRound)
+                    && preparingRound == RoundToken && roundPlaying && !BattleStarted
+                    && TryParseFloat(parts[2], out float seconds))
+                    BattleCountdown = seconds;
+                break;
+            case "BATTLE_START":
+                if (parts.Length >= 2 && int.TryParse(parts[1], out int playingRound)
+                    && playingRound == RoundToken && roundPlaying && !MatchFinished)
+                    BattleStarted = true;
+                break;
             // PLAYER_ID
             case "PLAYER_ID":
                 HandlePlayerId(parts);
@@ -233,11 +339,19 @@ public class UdpNetworkClient : MonoBehaviour
     // MATCH_START
     void HandleMatchStart(string[] parts)
     {
+        // Keep retrying CONNECT if PLAYER_ID was lost before MATCH_START arrived.
+        if (playerId < 1) return;
         if (!TryReadRoundStart(parts, out int round, out float time))
         {
             return;
         }
 
+        if (parts.Length < 4 || !int.TryParse(parts[3], out int token)
+            || token <= RoundToken || MatchFinished) return;
+        RoundToken = token;
+        PlayerStates.Clear();
+        ProjectileVisual.ClearAll();
+        positionSequence = actionSequence = 0;
         SetRoundState(round, time);
         MatchFinished = false;
         MatchWinnerId = -1;
@@ -255,6 +369,12 @@ public class UdpNetworkClient : MonoBehaviour
             return;
         }
 
+        if (parts.Length < 4 || !int.TryParse(parts[3], out int token)
+            || token <= RoundToken || MatchFinished) return;
+        RoundToken = token;
+        PlayerStates.Clear();
+        ProjectileVisual.ClearAll();
+        positionSequence = actionSequence = 0;
         SetRoundState(round, time);
         Debug.Log($"ROUND {CurrentRound} START");
         LoadSceneIfNeeded("testStage");
@@ -279,15 +399,14 @@ public class UdpNetworkClient : MonoBehaviour
         remainingTime = time;
         RoundWinnerId = -1;
         roundPlaying = true;
+        BattleStarted = false;
+        BattleCountdown = -1f;
     }
 
     // TIME
     void HandleTime(string[] parts)
     {
-        if (parts.Length < 2)
-        {
-            return;
-        }
+        if (parts.Length < 3 || !int.TryParse(parts[2], out int token) || token != RoundToken || !roundPlaying) return;
         if (TryParseFloat(parts[1], out float serverTime))
         {
             /*
@@ -306,7 +425,7 @@ public class UdpNetworkClient : MonoBehaviour
     // ROUND_END,round,winner,p1Wins,p2Wins
     void HandleRoundEnd(string[] parts)
     {
-        if (parts.Length < 5)
+        if (parts.Length < 6 || !int.TryParse(parts[5], out int endToken) || endToken != RoundToken)
         {
             Debug.LogError("ROUND_ENDの形式が不正です");
             return;
@@ -315,20 +434,28 @@ public class UdpNetworkClient : MonoBehaviour
         int.TryParse(parts[2], out int winnerId);
         int.TryParse(parts[3], out int p1Wins);
         int.TryParse(parts[4], out int p2Wins);
+        if (MatchFinished || round < CurrentRound) return;
         CurrentRound = round;
         RoundWinnerId = winnerId;
         Player1Wins = p1Wins;
         Player2Wins = p2Wins;
+        if (p1Wins >= 2 || p2Wins >= 2)
+        {
+            MatchFinished = true;
+            MatchWinnerId = p1Wins >= 2 ? 1 : 2;
+        }
         remainingTime = 0f;
         roundPlaying = false;
+        BattleStarted = false;
         Debug.Log($"ROUND {CurrentRound} END Winner = Player{RoundWinnerId} Score = {Player1Wins}-{Player2Wins}");
-        LoadSceneIfNeeded("Result");
+        ProjectileVisual.ClearAll();
+        LoadSceneIfNeeded("result");
     }
 
     // MATCH_END,winner,p1Wins,p2Wins
     void HandleMatchEnd(string[] parts)
     {
-        if (parts.Length < 4)
+        if (parts.Length < 5 || !int.TryParse(parts[4], out int endToken) || endToken != RoundToken)
         {
             Debug.LogError("MATCH_ENDの形式が不正です");
             return;
@@ -341,28 +468,78 @@ public class UdpNetworkClient : MonoBehaviour
         Player1Wins = p1Wins;
         Player2Wins = p2Wins;
         roundPlaying = false;
+        BattleStarted = false;
         remainingTime = 0f;
         Debug.Log($"MATCH END Winner = Player{MatchWinnerId}");
         // ROUND_ENDが届かなかった場合の保険
-        LoadSceneIfNeeded("Result");
+        ProjectileVisual.ClearAll();
+        LoadSceneIfNeeded("result");
+    }
+
+    void HandlePlayerState(string[] p)
+    {
+        if (!roundPlaying || p.Length != 17
+            || !int.TryParse(p[1], out int token) || token != RoundToken
+            || !long.TryParse(p[2], out long revision)
+            || !int.TryParse(p[3], out int id) || id < 1 || id > 2
+            || !TryParseFloat(p[4], out float x) || !TryParseFloat(p[5], out float y)
+            || !TryParseFloat(p[6], out float z) || !TryParseFloat(p[7], out float yaw)
+            || !int.TryParse(p[8], out int hp) || !int.TryParse(p[9], out int ammo)
+            || !int.TryParse(p[10], out int alive) || !int.TryParse(p[11], out int reloading)
+            || !int.TryParse(p[12], out int slot) || slot < 1 || slot > 3
+            || !int.TryParse(p[14], out int capacity) || !int.TryParse(p[15], out int reserve)) return;
+        if (PlayerStates.TryGetValue(id, out var previous) && previous.Revision >= revision) return;
+        PlayerStates[id] = new NetworkPlayerState {
+            Revision = revision, Position = new Vector3(x, y, z), Yaw = yaw,
+            Hp = hp, Ammo = ammo, Alive = alive != 0, Reloading = reloading != 0,
+            Slot = slot, Weapon = p[13], Capacity = capacity, Reserve = reserve
+        };
+    }
+
+    public void SendPosition(Transform player, Camera view)
+    {
+        if (!roundPlaying || PlayerId < 1 || player == null || view == null) return;
+        Vector3 p = player.position;
+        float eye = view.transform.position.y - p.y;
+        SendMessageToServer(FormattableString.Invariant($"POS,{RoundToken},{++positionSequence},{p.x:R},{p.y:R},{p.z:R},{player.eulerAngles.y:R},{eye:R}"));
+    }
+
+    public void SendShot(Vector3 direction, float worldDistance)
+    {
+        if (!BattleStarted || LocalHp <= 0) return;
+        string command = LocalSlot == 3 ? "MELEE" : "SHOOT";
+        SendMessageToServer(FormattableString.Invariant($"{command},{RoundToken},{++actionSequence},{direction.x:R},{direction.y:R},{direction.z:R},{worldDistance:R},{LocalSlot}"));
+    }
+
+    public void SendWeaponSwitch(int slot)
+    {
+        if (BattleStarted && slot >= 1 && slot <= 3)
+            SendMessageToServer($"SWITCH,{RoundToken},{++actionSequence},{slot}");
+    }
+
+    public void SendReload()
+    {
+        if (BattleStarted && LocalHp > 0) SendMessageToServer($"RELOAD,{RoundToken},{++actionSequence},{LocalSlot}");
     }
 
     // Result → Server
     public void SendRoundReady()
     {
+        if (MatchFinished || roundPlaying) return;
         Debug.Log("ROUND_READY送信");
-        SendMessageToServer("ROUND_READY");
+        SendMessageToServer($"ROUND_READY,{RoundToken}");
     }
 
     // Debug
     public void DebugWin()
     {
-        SendMessageToServer("DEBUG_WIN");
+        if (BattleStarted && BattleIntro.ControlsEnabled) SendMessageToServer("DEBUG_WIN");
     }
 
     // UDP送信
     public void SendMessageToServer(string message)
     {
+        if (IsOfflineTest) return;
         if (client == null)
         {
             Debug.LogError("UDP Clientがありません");
@@ -372,7 +549,7 @@ public class UdpNetworkClient : MonoBehaviour
         {
             byte[] data = Encoding.UTF8.GetBytes(message);
             client.Send(data, data.Length, serverIp, serverPort);
-            Debug.Log($"UDP送信: {message}");
+            if (!message.StartsWith("POS,")) Debug.Log($"UDP送信: {message}");
         }
         catch (Exception e)
         {
@@ -400,6 +577,9 @@ public class UdpNetworkClient : MonoBehaviour
     void ResetMatchData()
     {
         playerId = -1;
+        RoundToken = 0;
+        PlayerStates.Clear();
+        ProjectileVisual.ClearAll();
         CurrentRound = 0;
         RoundWinnerId = -1;
         Player1Wins = 0;
@@ -408,6 +588,7 @@ public class UdpNetworkClient : MonoBehaviour
         MatchWinnerId = -1;
         remainingTime = 0f;
         roundPlaying = false;
+        BattleStarted = false;
     }
 
     // 終了

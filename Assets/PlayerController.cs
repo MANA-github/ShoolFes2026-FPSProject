@@ -20,6 +20,7 @@ public class PlayerController : MonoBehaviour
 
     void Update()
     {
+        if (!BattleIntro.ControlsEnabled) return;
         float x = Input.GetAxis("Horizontal");
         float z = Input.GetAxis("Vertical");
         Vector3 move = transform.right * x + transform.forward * z;
@@ -54,7 +55,7 @@ public class PlayerController : MonoBehaviour
         Vector3 finalMove = move * currentSpeed + velocity;
         controller.Move(finalMove * Time.deltaTime);
 
-        Debug.Log($"Player Y: {transform.position.y:F2} | Velocity Y: {velocity.y:F2} | Grounded: {controller.isGrounded}");
+
         
     }
 }

@@ -24,6 +24,7 @@ public class MouseLook : MonoBehaviour
 
     void Update()
     {
+        if (!BattleIntro.ControlsEnabled) return;
         if (Time.deltaTime == 0 || Time.frameCount < 3)
             return;
 

@@ -14,6 +14,11 @@ public class MatchTimerUI : MonoBehaviour
         }
 
 
+        if (UdpNetworkClient.Instance.IsOfflineTest)
+        {
+            timerText.text = "TEST MODE";
+            return;
+        }
         float remaining =
             UdpNetworkClient.Instance.RemainingTime;
 
