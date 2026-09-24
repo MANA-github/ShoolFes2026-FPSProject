@@ -2648,7 +2648,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 480656f42c66b1942a7abe8663cd4ebd, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  playerCamera: {fileID: 0}
+  playerCamera: {fileID: 39010860}
   weaponHolder: {fileID: 0}
   aimPoint: {fileID: 0}
   reticle: {fileID: 1897210728}

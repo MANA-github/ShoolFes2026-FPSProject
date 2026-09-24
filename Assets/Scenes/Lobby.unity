@@ -1521,9 +1521,9 @@ MonoBehaviour:
   serverPort: 7777
   playerId: -1
   matchingButton: {fileID: 1336313809}
-  exitButton: {fileID: 265986361}
   statusText: {fileID: 1016179654}
   matchingOverlay: {fileID: 784466694}
+  remainingTime: 0
 --- !u!4 &1939017567
 Transform:
   m_ObjectHideFlags: 0
