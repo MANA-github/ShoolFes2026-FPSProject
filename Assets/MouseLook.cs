@@ -3,6 +3,8 @@ using UnityEngine;
 public class MouseLook : MonoBehaviour
 {
     public float mouseSensitivity = 100f;
+    [Tooltip("Controller look speed in degrees per second")]
+    public float controllerSensitivity = 180f;
 
     public float normalPosition = 0.7f;
     public float squatPosition = 0.3f;
@@ -31,7 +33,7 @@ public class MouseLook : MonoBehaviour
 
         float currentPosition = normalPosition;
 
-        if (Input.GetKey(KeyCode.LeftControl))
+        if (FpsInput.CrouchHeld)
         {
             currentPosition = squatPosition;
         }
@@ -45,6 +47,9 @@ public class MouseLook : MonoBehaviour
         mouseX = Input.GetAxis("Mouse X") * mouseSensitivity * Time.deltaTime;
         mouseY = Input.GetAxis("Mouse Y") * mouseSensitivity * Time.deltaTime;
 
+        Vector2 stick = FpsInput.Look * controllerSensitivity * Time.deltaTime * (FpsInput.AimHeld ? .6f : 1f);
+        mouseX += stick.x;
+        mouseY += stick.y;
         xRotation -= mouseY;
 
         xRotation = Mathf.Clamp(xRotation, -90f, 90f);

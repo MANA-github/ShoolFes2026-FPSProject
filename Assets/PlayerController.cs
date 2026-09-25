@@ -21,18 +21,19 @@ public class PlayerController : MonoBehaviour
     void Update()
     {
         if (!BattleIntro.ControlsEnabled) return;
-        float x = Input.GetAxis("Horizontal");
-        float z = Input.GetAxis("Vertical");
+        Vector2 input = FpsInput.Move;
+        float x = input.x;
+        float z = input.y;
         Vector3 move = transform.right * x + transform.forward * z;
 
         float currentSpeed = moveSpeed;
 
-        if (Input.GetKey(KeyCode.LeftShift))
+        if (FpsInput.SprintHeld)
         {
             currentSpeed = sprintSpeed;
         }
 
-        if (Input.GetKey(KeyCode.LeftControl))
+        if (FpsInput.CrouchHeld)
         {
             currentSpeed = squatSpeed;
         }
@@ -44,7 +45,7 @@ public class PlayerController : MonoBehaviour
                 velocity.y = -2f;
             }
 
-            if (Input.GetButtonDown("Jump"))
+            if (FpsInput.JumpPressed)
             {
                 velocity.y = Mathf.Sqrt(jumpPower * -2f * gravity);
             }

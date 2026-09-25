@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net.Sockets;
+using System.Net;
+using Stopwatch = System.Diagnostics.Stopwatch;
 using System.Text;
 using System.Threading.Tasks;
 using TMPro;
@@ -15,7 +17,25 @@ public class UdpNetworkClient : MonoBehaviour
 {
     public static UdpNetworkClient Instance { get; private set; }
     private UdpClient client;
-    private readonly ConcurrentQueue<string> receivedMessages = new ConcurrentQueue<string>();
+    private struct ReceivedPacket
+    {
+        public string Message;
+        public long ReceivedAt;
+    }
+    private readonly ConcurrentQueue<ReceivedPacket> receivedMessages = new ConcurrentQueue<ReceivedPacket>();
+    private IPEndPoint serverEndpoint;
+    private volatile string receiveError;
+    public bool verboseNetworkLogs;
+    public float PingMilliseconds { get; private set; } = -1;
+    public float ReceiveQueueMilliseconds { get; private set; }
+    public int PendingPackets => receivedMessages.Count;
+    private long pendingPing;
+    private long lastReceivedAt;
+    private float nextPing;
+    private float queuePeak;
+    private float nextQueueSample;
+    private float lastPongTime;
+
 
     // Server
     [Header("Server")]
@@ -53,6 +73,7 @@ public class UdpNetworkClient : MonoBehaviour
     public int LocalHp => PlayerStates.TryGetValue(PlayerId, out var state) ? state.Hp : 100;
     public string SelectedPrimary { get; private set; } = "M4";
     public bool IsMatching => isMatching;
+    public bool FlagsActive { get; private set; }
     public bool IsOfflineTest { get; private set; }
     public int LocalSlot => PlayerStates.TryGetValue(PlayerId, out var local) ? local.Slot : 1;
     public string LocalWeapon => PlayerStates.TryGetValue(PlayerId, out var local) ? local.Weapon : SelectedPrimary;
@@ -96,10 +117,32 @@ public class UdpNetworkClient : MonoBehaviour
     {
         // UDP受信メッセージを
         // Unityメインスレッドで処理
-        while (receivedMessages.TryDequeue(out string message))
+        // All Unity objects remain main-thread-only. Socket reception is independent of FPS.
+        int count = receivedMessages.Count;
+        for (int i = 0; i < count && receivedMessages.TryDequeue(out var packet); i++)
         {
-            HandleServerMessage(message);
+            lastReceivedAt = packet.ReceivedAt;
+            queuePeak = Mathf.Max(queuePeak, (float)((Stopwatch.GetTimestamp() - packet.ReceivedAt) * 1000.0 / Stopwatch.Frequency));
+            HandleServerMessage(packet.Message);
         }
+        if (receiveError != null)
+        {
+            Debug.LogError($"UDP受信エラー: {receiveError}");
+            receiveError = null;
+        }
+        if (Time.unscaledTime >= nextQueueSample)
+        {
+            ReceiveQueueMilliseconds = queuePeak;
+            queuePeak = 0;
+            nextQueueSample = Time.unscaledTime + 1;
+        }
+        if (!IsOfflineTest && (isMatching || roundPlaying) && Time.unscaledTime >= nextPing)
+        {
+            pendingPing = Stopwatch.GetTimestamp();
+            SendMessageToServer($"PING,{pendingPing}");
+            nextPing = Time.unscaledTime + 1;
+        }
+        if (Time.unscaledTime - lastPongTime > 3) PingMilliseconds = -1;
         if ((isMatching || roundPlaying) && receivedWeaponConfigs.Count < 4 && Time.unscaledTime >= nextConfigRequest)
         {
             SendMessageToServer("WEAPON_CONFIG_REQUEST");
@@ -134,6 +177,8 @@ public class UdpNetworkClient : MonoBehaviour
     public void PrepareForLobby()
     {
         ProjectileVisual.ClearAll();
+        FlagView.ClearAll();
+        FlagsActive = false;
         IsOfflineTest = false;
         inLobby = true;
         isMatching = false;
@@ -165,7 +210,17 @@ public class UdpNetworkClient : MonoBehaviour
         }
         while (receivedMessages.TryDequeue(out _)) { }
         IsOfflineTest = false;
-        if (client == null) { client = new UdpClient(); _ = ReceiveLoop(); }
+        // Resolve once per match, not on every position/shot send.
+        try
+        {
+            var address = IPAddress.TryParse(serverIp, out var ip) ? ip : Dns.GetHostAddresses(serverIp)[0];
+            serverEndpoint = new IPEndPoint(address, serverPort);
+        }
+        catch (Exception e) { Debug.LogError($"サーバーアドレスが不正です: {e.Message}"); return; }
+        PingMilliseconds = -1;
+        pendingPing = 0;
+        nextPing = 0;
+        if (client == null) { client = new UdpClient(); _ = ReceiveLoop(client); }
         receivedWeaponConfigs.Clear();
         ResetMatchData();
         inLobby = false;
@@ -196,15 +251,17 @@ public class UdpNetworkClient : MonoBehaviour
     }
 
     // UDP受信
-    async Task ReceiveLoop()
+    async Task ReceiveLoop(UdpClient socket)
     {
-        while (client != null)
+        while (true)
         {
             try
             {
-                UdpReceiveResult result = await client.ReceiveAsync();
+                // Never capture UnitySynchronizationContext: that can limit Mono to one packet per frame.
+                UdpReceiveResult result = await socket.ReceiveAsync().ConfigureAwait(false);
+                long receivedAt = Stopwatch.GetTimestamp();
                 string message = Encoding.UTF8.GetString(result.Buffer).Trim();
-                receivedMessages.Enqueue(message);
+                receivedMessages.Enqueue(new ReceivedPacket { Message = message, ReceivedAt = receivedAt });
             }
             catch (ObjectDisposedException)
             {
@@ -216,7 +273,7 @@ public class UdpNetworkClient : MonoBehaviour
             }
             catch (Exception e)
             {
-                Debug.LogError($"UDP受信エラー: {e.Message}");
+                receiveError = e.Message;
                 break;
             }
         }
@@ -226,10 +283,30 @@ public class UdpNetworkClient : MonoBehaviour
     void HandleServerMessage(string message)
     {
         if (inLobby || IsOfflineTest) return;
-        if (!message.StartsWith("PLAYER_STATE,") && !message.StartsWith("PROJECTILE,")) Debug.Log($"Server -> {message}");
+        if (verboseNetworkLogs && !message.StartsWith("PLAYER_STATE,") && !message.StartsWith("PROJECTILE,")) Debug.Log($"Server -> {message}");
         string[] parts = message.Split(',');
         switch (parts[0])
         {
+            case "PONG":
+                if (parts.Length == 2 && long.TryParse(parts[1], out long pong) && pong == pendingPing && pong > 0)
+                {
+                    // Timestamp at socket reception excludes main-thread queue delay (shown separately).
+                    PingMilliseconds = (float)((lastReceivedAt - pong) * 1000.0 / Stopwatch.Frequency);
+                    lastPongTime = Time.unscaledTime;
+                    pendingPing = 0;
+                }
+                break;
+            case "FLAG_STATE":
+                if (roundPlaying && parts.Length == 6
+                    && int.TryParse(parts[1], out int flagRound) && flagRound == RoundToken
+                    && int.TryParse(parts[2], out int team) && (team == 1 || team == 2)
+                    && TryParseFloat(parts[3], out float fx) && TryParseFloat(parts[4], out float fy)
+                    && TryParseFloat(parts[5], out float fz))
+                {
+                    FlagsActive = true;
+                    FlagView.Receive(team, new Vector3(fx, fy, fz));
+                }
+                break;
             case "WEAPON_CONFIG":
                 if (WeaponDefinitions.Receive(parts)) receivedWeaponConfigs.Add(parts[1]);
                 break;
@@ -351,6 +428,8 @@ public class UdpNetworkClient : MonoBehaviour
         RoundToken = token;
         PlayerStates.Clear();
         ProjectileVisual.ClearAll();
+        FlagView.ClearAll();
+        FlagsActive = false;
         positionSequence = actionSequence = 0;
         SetRoundState(round, time);
         MatchFinished = false;
@@ -374,6 +453,8 @@ public class UdpNetworkClient : MonoBehaviour
         RoundToken = token;
         PlayerStates.Clear();
         ProjectileVisual.ClearAll();
+        FlagView.ClearAll();
+        FlagsActive = false;
         positionSequence = actionSequence = 0;
         SetRoundState(round, time);
         Debug.Log($"ROUND {CurrentRound} START");
@@ -449,6 +530,8 @@ public class UdpNetworkClient : MonoBehaviour
         BattleStarted = false;
         Debug.Log($"ROUND {CurrentRound} END Winner = Player{RoundWinnerId} Score = {Player1Wins}-{Player2Wins}");
         ProjectileVisual.ClearAll();
+        FlagView.ClearAll();
+        FlagsActive = false;
         LoadSceneIfNeeded("result");
     }
 
@@ -473,6 +556,8 @@ public class UdpNetworkClient : MonoBehaviour
         Debug.Log($"MATCH END Winner = Player{MatchWinnerId}");
         // ROUND_ENDが届かなかった場合の保険
         ProjectileVisual.ClearAll();
+        FlagView.ClearAll();
+        FlagsActive = false;
         LoadSceneIfNeeded("result");
     }
 
@@ -548,8 +633,8 @@ public class UdpNetworkClient : MonoBehaviour
         try
         {
             byte[] data = Encoding.UTF8.GetBytes(message);
-            client.Send(data, data.Length, serverIp, serverPort);
-            if (!message.StartsWith("POS,")) Debug.Log($"UDP送信: {message}");
+            client.Send(data, data.Length, serverEndpoint);
+            if (verboseNetworkLogs && !message.StartsWith("POS,")) Debug.Log($"UDP送信: {message}");
         }
         catch (Exception e)
         {
@@ -580,6 +665,8 @@ public class UdpNetworkClient : MonoBehaviour
         RoundToken = 0;
         PlayerStates.Clear();
         ProjectileVisual.ClearAll();
+        FlagView.ClearAll();
+        FlagsActive = false;
         CurrentRound = 0;
         RoundWinnerId = -1;
         Player1Wins = 0;

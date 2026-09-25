@@ -37,10 +37,10 @@ public class ResultManager : MonoBehaviour
         // Require a fresh press after releasing the last shot in the field.
         if (!clickArmed)
         {
-            clickArmed = !Input.GetMouseButton(0);
+            clickArmed = !FpsInput.ContinueHeld;
             return;
         }
-        if (Input.GetMouseButtonDown(0))
+        if (FpsInput.ContinuePressed)
         {
             if (network.MatchFinished)
             {
@@ -78,8 +78,8 @@ public class ResultManager : MonoBehaviour
             ? (final ? "VICTORY" : "WIN") : (final ? "DEFEAT" : "LOSE");
         resultText.color = winner == 0 ? Color.white : winner == network.PlayerId
             ? new Color(0.3f, 0.85f, 0.75f) : new Color(1f, 0.45f, 0.4f);
-        statusText.text = final ? "CLICK TO RETURN TO LOBBY"
+        statusText.text = final ? "CLICK / CROSS TO RETURN TO LOBBY"
             : readyClicked ? "WAITING FOR OPPONENT..."
-            : winner == 0 ? "DRAW - CLICK TO REMATCH" : "CLICK TO CONTINUE";
+            : winner == 0 ? "DRAW - CLICK / CROSS TO REMATCH" : "CLICK / CROSS TO CONTINUE";
     }
 }

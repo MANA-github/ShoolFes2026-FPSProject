@@ -62,9 +62,7 @@ public class WeaponController : MonoBehaviour
         var network = UdpNetworkClient.Instance;
         if (network != null && network.IsOfflineTest) network = null;
         if (network != null && (!network.BattleStarted || network.LocalHp <= 0)) return;
-        if (Input.GetKeyDown(KeyCode.Alpha1)) desiredSlot = 1;
-        if (Input.GetKeyDown(KeyCode.Alpha2)) desiredSlot = 2;
-        if (Input.GetKeyDown(KeyCode.Alpha3)) desiredSlot = 3;
+        desiredSlot = FpsInput.RequestedWeapon(desiredSlot);
         if (network != null && network.LocalSlot != desiredSlot)
         {
             if (Time.unscaledTime >= nextSwitchRetry)
@@ -87,13 +85,13 @@ public class WeaponController : MonoBehaviour
             offlineReserve[offlineSlot] -= transfer;
             offlineReloadEnds = 0;
         }
-        if (Input.GetKeyDown(KeyCode.R) && !spec.Melee)
+        if (FpsInput.ReloadPressed && !spec.Melee)
         {
             if (network != null) network.SendReload();
             else if (offlineReloadEnds == 0 && offlineAmmo[offlineSlot] < spec.Capacity && offlineReserve[offlineSlot] > 0)
                 offlineReloadEnds = Time.unscaledTime + spec.ReloadSeconds;
         }
-        bool trigger = spec.Automatic ? Input.GetMouseButton(0) : Input.GetMouseButtonDown(0);
+        bool trigger = spec.Automatic ? FpsInput.FireHeld : FpsInput.FirePressed;
         if (!trigger || Time.unscaledTime < nextShot) return;
         if (network != null)
         {

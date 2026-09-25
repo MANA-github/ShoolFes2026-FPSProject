@@ -35,7 +35,7 @@ public class AimController : MonoBehaviour
     void Update()
     {
         if (!BattleIntro.ControlsEnabled) return;
-        IsAiming = Input.GetMouseButton(1);
+        IsAiming = FpsInput.AimHeld;
 
         UpdateFieldOfView();
         UpdateWeaponPosition();

@@ -23,6 +23,9 @@ public class PlayerReplication : MonoBehaviour
     private readonly Dictionary<int, RemotePlayerView> remotes = new Dictionary<int, RemotePlayerView>();
     private Camera view;
     private TMP_Text status;
+    private TMP_Text diagnostics;
+    private float nextDiagnostics;
+    private float averageFrameTime;
     private float nextPosition;
 
     void Start()
@@ -31,6 +34,7 @@ public class PlayerReplication : MonoBehaviour
         var canvas = MatchScreenUI.CreateCanvas(transform, "Combat HUD", 20);
         status = MatchScreenUI.Text(canvas.transform, "", -450, 28);
         MatchScreenUI.Text(canvas.transform, "+", 0, 28);
+        diagnostics = MatchScreenUI.Text(canvas.transform, "", 495, 20);
         // The local body can cover the first-person view. Its collider is kept.
         foreach (var renderer in GetComponents<Renderer>()) renderer.enabled = false;
         PublishPosition();
@@ -40,6 +44,13 @@ public class PlayerReplication : MonoBehaviour
     {
         var network = UdpNetworkClient.Instance;
         if (network == null) return;
+        averageFrameTime = Mathf.Lerp(averageFrameTime, Time.unscaledDeltaTime, .1f);
+        if (Time.unscaledTime >= nextDiagnostics)
+        {
+            string ping = network.PingMilliseconds < 0 ? "--" : network.PingMilliseconds.ToString("F0");
+            diagnostics.text = $"RTT {ping} ms   QUEUE {network.ReceiveQueueMilliseconds:F0} ms   PENDING {network.PendingPackets}   FPS {1f / Mathf.Max(.001f, averageFrameTime):F0}";
+            nextDiagnostics = Time.unscaledTime + .25f;
+        }
         if (Time.unscaledTime >= nextPosition) PublishPosition();
         foreach (var pair in network.PlayerStates)
         {
@@ -56,7 +67,8 @@ public class PlayerReplication : MonoBehaviour
         string ammo = own == null ? "" : own.Slot == 3 ? "MELEE"
             : $"{own.Ammo} / {own.Capacity}   RESERVE {own.Reserve}";
         status.text = $"HP {network.LocalHp} / 100     [{network.LocalSlot}] {weapon}     {ammo}"
-            + (reloading ? "  RELOADING..." : "") + "\n[1] MAIN   [2] PISTOL   [3] KNIFE   [R] RELOAD";
+            + (reloading ? "  RELOADING..." : "") + (FpsInput.HasGamepad ? "\nR2 Fire | L2 Aim | Square Reload | Triangle/R1 Next | L1 Previous | R3 Knife"
+                : "\n[1] MAIN   [2] PISTOL   [3] KNIFE   [R] RELOAD");
     }
 
     public void PublishPosition()

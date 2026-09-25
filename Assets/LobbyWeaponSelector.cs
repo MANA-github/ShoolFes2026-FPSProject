@@ -27,6 +27,7 @@ public class LobbyWeaponSelector : MonoBehaviour
         test.onClick.RemoveAllListeners();
         test.onClick.AddListener(() => UdpNetworkClient.Instance?.StartOfflineTest());
         details = Label(panel.transform, "", -70, 22);
+        MatchScreenUI.Text(canvas.transform, "CONTROLLER: Left stick / D-pad = Select    CROSS = Confirm", -490, 22);
     }
 
     void Update()
