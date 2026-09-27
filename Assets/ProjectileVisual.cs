@@ -22,9 +22,12 @@ public class ProjectileVisual : MonoBehaviour
     private int offlineDamage = 10;
     private bool online;
     private bool flash;
+    private LineRenderer[] impactSparks;
+    private float impactStarted;
     private Transform owner;
     private GameObject holePrefab;
     private Material material;
+    private Mesh bulletMesh;
     private LineRenderer trail;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
@@ -63,7 +66,7 @@ public class ProjectileVisual : MonoBehaviour
             || !Float(p[12], out float distance) || distance < 0 || distance > limit) return;
         if (!active.TryGetValue(id, out var visual) || visual == null)
         {
-            visual = CreateDot("Network projectile", new Color(1f, 0.75f, 0.1f), 0.12f);
+            visual = CreateBullet("Network projectile");
             visual.online = true;
             visual.flightId = id;
             visual.origin = from;
@@ -94,18 +97,25 @@ public class ProjectileVisual : MonoBehaviour
             Destroy(visual.gameObject);
         }
         if (target < 0) return; // Maximum range, no impact.
-        ShowFlash(position, target > 0 ? new Color(1f, 0.25f, 0.1f) : Color.yellow);
-        if (target > 0) return;
-        // Recover the static surface normal locally for the bullet-hole decal.
-        var weapon = FindObjectOfType<WeaponController>();
-        if (weapon == null || weapon.bulletHolePrefab == null) return;
+        if (target > 0)
+        {
+            ShowFlash(position, new Color(1f, 0.25f, 0.1f));
+            return;
+        }
+        // Surface feedback does not depend on a local weapon or decal prefab (spectators too).
         Ray ray = new Ray(position - direction.normalized * 0.2f, direction.normalized);
-        if (WorldHit(ray, 0.4f, null, out RaycastHit hit)) MakeHole(hit, weapon.bulletHolePrefab);
+        if (WorldHit(ray, 0.4f, null, out RaycastHit hit))
+        {
+            ShowSurfaceImpact(hit.point, hit.normal);
+            var weapon = FindObjectOfType<WeaponController>();
+            if (weapon != null) MakeHole(hit, weapon.bulletHolePrefab);
+        }
+        else ShowSurfaceImpact(position, -direction);
     }
 
     public static void FireOffline(Ray ray, float range, Transform shooter, GameObject prefab, float bulletSpeed = OfflineSpeed, int damage = 10)
     {
-        var visual = CreateDot("Local projectile", new Color(1f, 0.75f, 0.1f), 0.12f);
+        var visual = CreateBullet("Local projectile");
         visual.origin = ray.origin;
         visual.direction = ray.direction.normalized;
         visual.speed = bulletSpeed;
@@ -115,6 +125,57 @@ public class ProjectileVisual : MonoBehaviour
         visual.holePrefab = prefab;
         visual.AddTrail();
         visual.Draw();
+    }
+
+    // A fired projectile is the copper-jacketed bullet, without the cartridge case.
+    static ProjectileVisual CreateBullet(string name)
+    {
+        var go = new GameObject(name, typeof(MeshFilter), typeof(MeshRenderer));
+        var visual = go.AddComponent<ProjectileVisual>();
+        visual.bulletMesh = BuildBulletMesh();
+        go.GetComponent<MeshFilter>().sharedMesh = visual.bulletMesh;
+        visual.material = new Material(Shader.Find("Standard"));
+        visual.material.color = new Color(.72f, .38f, .17f);
+        visual.material.SetFloat("_Metallic", .82f);
+        visual.material.SetFloat("_Glossiness", .68f);
+        var renderer = go.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = visual.material;
+        renderer.shadowCastingMode = ShadowCastingMode.Off;
+        return visual;
+    }
+
+    public static Mesh BuildBulletMesh()
+    {
+        const int sides = 20;
+        // Boat-tail base, cylindrical jacket and rounded ogive, pointing along +Z.
+        float[] z = { -.17f, -.155f, -.125f, -.025f, .008f, .038f, .064f, .083f, .096f, .102f };
+        float[] radius = { .026f, .035f, .042f, .042f, .039f, .033f, .025f, .016f, .007f, 0f };
+        var vertices = new Vector3[z.Length * sides + 1];
+        var triangles = new int[((z.Length - 1) * sides * 2 + sides) * 3];
+        int index = 0;
+        for (int ring = 0; ring < z.Length; ring++)
+            for (int side = 0; side < sides; side++)
+            {
+                float angle = side * Mathf.PI * 2 / sides;
+                vertices[ring * sides + side] = new Vector3(Mathf.Cos(angle) * radius[ring], Mathf.Sin(angle) * radius[ring], z[ring]);
+                if (ring == z.Length - 1) continue;
+                int a = ring * sides + side, b = ring * sides + (side + 1) % sides;
+                triangles[index++] = a; triangles[index++] = b; triangles[index++] = a + sides;
+                triangles[index++] = b; triangles[index++] = b + sides; triangles[index++] = a + sides;
+            }
+        vertices[vertices.Length - 1] = new Vector3(0, 0, z[0]);
+        for (int side = 0; side < sides; side++)
+        {
+            triangles[index++] = vertices.Length - 1;
+            triangles[index++] = (side + 1) % sides;
+            triangles[index++] = side;
+        }
+        var mesh = new Mesh { name = "Copper jacket ogive bullet" };
+        mesh.vertices = vertices;
+        mesh.triangles = triangles;
+        mesh.RecalculateNormals();
+        mesh.RecalculateBounds();
+        return mesh;
     }
 
     static ProjectileVisual CreateDot(string name, Color color, float size)
@@ -144,13 +205,14 @@ public class ProjectileVisual : MonoBehaviour
         trail.sharedMaterial = material;
         trail.useWorldSpace = true;
         trail.positionCount = 2;
-        trail.startWidth = 0.06f;
-        trail.endWidth = 0.02f;
+        trail.startWidth = 0.018f;
+        trail.endWidth = 0.003f;
         trail.shadowCastingMode = ShadowCastingMode.Off;
     }
 
     void Update()
     {
+        if (impactSparks != null) { AnimateSurfaceImpact(); return; }
         if (flash) return;
         if (online)
         {
@@ -175,7 +237,7 @@ public class ProjectileVisual : MonoBehaviour
             if (WorldHit(segment, step, owner, out RaycastHit hit))
             {
                 hit.collider.GetComponent<Health>()?.TakeDamage(offlineDamage);
-                ShowFlash(hit.point, Color.yellow);
+                ShowSurfaceImpact(hit.point, hit.normal);
                 MakeHole(hit, holePrefab);
                 Destroy(gameObject);
                 return;
@@ -189,9 +251,10 @@ public class ProjectileVisual : MonoBehaviour
     void Draw()
     {
         transform.position = origin + direction * travelled;
+        if (direction.sqrMagnitude > .0001f) transform.rotation = Quaternion.LookRotation(direction);
         if (trail == null) return;
         trail.SetPosition(0, transform.position);
-        trail.SetPosition(1, origin + direction * Mathf.Max(0, travelled - 0.6f));
+        trail.SetPosition(1, origin + direction * Mathf.Max(0, travelled - 0.28f));
     }
 
     static bool WorldHit(Ray ray, float distance, Transform shooter, out RaycastHit nearest)
@@ -206,6 +269,50 @@ public class ProjectileVisual : MonoBehaviour
             if (!found || hit.distance < nearest.distance) { found = true; nearest = hit; }
         }
         return found;
+    }
+
+    static void ShowSurfaceImpact(Vector3 position, Vector3 normal)
+    {
+        if (normal.sqrMagnitude < .0001f) normal = Vector3.up;
+        var go = new GameObject("Surface impact sparks");
+        go.transform.SetPositionAndRotation(position + normal.normalized * .006f, Quaternion.LookRotation(normal));
+        var effect = go.AddComponent<ProjectileVisual>();
+        effect.flash = true;
+        effect.impactStarted = Time.unscaledTime;
+        effect.material = new Material(Shader.Find("Standard"));
+        effect.material.color = new Color(.72f, .74f, .76f);
+        effect.material.SetFloat("_Glossiness", .15f);
+        effect.impactSparks = new LineRenderer[5];
+        for (int i = 0; i < effect.impactSparks.Length; i++)
+        {
+            var spark = new GameObject("Spark").AddComponent<LineRenderer>();
+            spark.transform.SetParent(go.transform, false);
+            spark.sharedMaterial = effect.material;
+            spark.useWorldSpace = false;
+            spark.positionCount = 2;
+            spark.shadowCastingMode = ShadowCastingMode.Off;
+            spark.receiveShadows = false;
+            effect.impactSparks[i] = spark;
+        }
+        effect.AnimateSurfaceImpact();
+        Destroy(go, .18f);
+    }
+
+    void AnimateSurfaceImpact()
+    {
+        float t = Mathf.Clamp01((Time.unscaledTime - impactStarted) / .18f);
+        if (t >= 1) { Destroy(gameObject); return; }
+        for (int i = 0; i < impactSparks.Length; i++)
+        {
+            float angle = i * Mathf.PI * 2 / impactSparks.Length;
+            var outward = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), .55f).normalized;
+            float distance = Mathf.Lerp(.018f, .095f, t) * (i % 2 == 0 ? 1 : .7f);
+            var spark = impactSparks[i];
+            spark.SetPosition(0, outward * distance);
+            spark.SetPosition(1, outward * (distance + .025f * (1 - t)));
+            spark.startWidth = .006f * (1 - t);
+            spark.endWidth = .001f * (1 - t);
+        }
     }
 
     static void ShowFlash(Vector3 position, Color color)
@@ -230,5 +337,6 @@ public class ProjectileVisual : MonoBehaviour
         // ClearAll can run before Unity destroys the old scene's objects.
         if (active.TryGetValue(flightId, out var current) && current == this) active.Remove(flightId);
         if (material != null) Destroy(material);
+        if (bulletMesh != null) Destroy(bulletMesh);
     }
 }

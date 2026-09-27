@@ -229,8 +229,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   mouseSensitivity: 300
+  controllerSensitivity: 180
   normalPosition: 0.7
   squatPosition: 0.3
+  crouchSmoothTime: 0.12
   playerBody: {fileID: 1519825277}
 --- !u!1 &52934386
 GameObject:
@@ -2619,7 +2621,7 @@ MonoBehaviour:
   moveSpeed: 5
   sprintSpeed: 8
   squatSpeed: 3
-  jumpPower: 3
+  jumpPower: 1.5
   gravity: -20
 --- !u!114 &1519825279
 MonoBehaviour:

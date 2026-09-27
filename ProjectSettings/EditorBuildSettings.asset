@@ -17,4 +17,7 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/result.unity
     guid: fd1036d13320a94418c78dd82b8481bb
+  - enabled: 1
+    path: Assets/Scenes/Map_2v2_FPS_Greybox(ver1.1).unity
+    guid: 7928ce211f120d746a47cd278f580f52
   m_configObjects: {}

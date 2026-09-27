@@ -1517,7 +1517,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 2330f4e8ea51d4d499668b5f747601d9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  serverIp: 127.0.0.1
+  verboseNetworkLogs: 0
+  serverIp: 172.16.32.59
   serverPort: 7777
   playerId: -1
   matchingButton: {fileID: 1336313809}

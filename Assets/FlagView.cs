@@ -7,7 +7,7 @@ public class FlagView : MonoBehaviour
 {
     private Material flagMaterial;
     private TMP_Text label;
-    private int owner;
+    private long lastRevision = -1;
     private static readonly Dictionary<int, FlagView> flags = new Dictionary<int, FlagView>();
 
     public static void ClearAll()
@@ -16,16 +16,19 @@ public class FlagView : MonoBehaviour
         flags.Clear();
     }
 
-    public static void Receive(int team, Vector3 position)
+    public static void Receive(int team, Vector3 position, long revision, float blueHold, float redHold, bool contested)
     {
         if (!flags.TryGetValue(team, out var flag) || flag == null)
         {
-            flag = new GameObject("Team " + team + " flag").AddComponent<FlagView>();
-            flag.owner = team;
+            flag = new GameObject("Central Flag").AddComponent<FlagView>();
             flags[team] = flag;
             flag.CreateVisuals();
         }
+        if (revision <= flag.lastRevision) return;
+        flag.lastRevision = revision;
         flag.transform.position = position;
+        flag.label.text = (contested ? "CENTRAL FLAG - BOTH TEAMS CAPTURING" : "CENTRAL FLAG - HOLD 3s")
+            + $"\nBLUE {Mathf.Clamp(blueHold, 0, 3):F1} / 3s   RED {Mathf.Clamp(redHold, 0, 3):F1} / 3s";
     }
 
     void CreateVisuals()
@@ -36,7 +39,7 @@ public class FlagView : MonoBehaviour
         pole.transform.localPosition = new Vector3(0, .5f, 0);
         Destroy(pole.GetComponent<Collider>());
         flagMaterial = pole.GetComponent<Renderer>().material;
-        flagMaterial.color = owner == 1 ? new Color(.2f, .65f, 1f) : new Color(1f, .35f, .2f);
+        flagMaterial.color = new Color(1f, .8f, .15f);
         var cloth = GameObject.CreatePrimitive(PrimitiveType.Cube);
         cloth.transform.SetParent(transform, false);
         cloth.transform.localPosition = new Vector3(.6f, 1.5f, 0);
@@ -49,9 +52,21 @@ public class FlagView : MonoBehaviour
         label = text.GetComponent<TextMeshPro>();
         label.fontSize = 3;
         label.alignment = TextAlignmentOptions.Center;
-        label.rectTransform.sizeDelta = new Vector2(6, 2);
-        bool own = UdpNetworkClient.Instance != null && UdpNetworkClient.Instance.PlayerId == owner;
-        label.text = own ? "YOUR FLAG\nDEFEND" : "ENEMY FLAG\nTOUCH TO WIN";
+        label.rectTransform.sizeDelta = new Vector2(10, 2);
+        label.text = "CENTRAL FLAG\nHOLD 3s TO WIN";
+        var ringObject = new GameObject("Capture radius");
+        ringObject.transform.SetParent(transform, false);
+        var ring = ringObject.AddComponent<LineRenderer>();
+        ring.useWorldSpace = false;
+        ring.loop = true;
+        ring.positionCount = 64;
+        ring.widthMultiplier = .04f;
+        ring.sharedMaterial = flagMaterial;
+        for (int i = 0; i < 64; i++)
+        {
+            float angle = i * Mathf.PI * 2 / 64;
+            ring.SetPosition(i, new Vector3(Mathf.Cos(angle) * 1.25f, -.98f, Mathf.Sin(angle) * 1.25f));
+        }
     }
 
     void LateUpdate()

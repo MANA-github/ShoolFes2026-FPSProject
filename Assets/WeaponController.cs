@@ -1,4 +1,4 @@
-using TMPro;
+using UnityEngine.UI;
 using UnityEngine;
 
 public class WeaponController : MonoBehaviour
@@ -14,12 +14,34 @@ public class WeaponController : MonoBehaviour
     private readonly int[] offlineAmmo = new int[4];
     private readonly int[] offlineReserve = new int[4];
     private float offlineReloadEnds;
-    private TMP_Text swingText;
-    private float swingUntil;
+    private KnifeView knifeView;
+    private GameObject feedback;
+    private AudioSource shotAudio;
+    private AudioClip pistolShot;
+    private AudioClip sniperShot;
+    private AudioClip arShot;
+    private AudioClip knifeSwing;
+    private AudioSource reloadAudio;
+    private bool wasReloading;
 
     void Start()
     {
-        offlinePrimary = PlayerPrefs.GetString("PrimaryWeapon", "M4") == "SMG" ? "SMG" : "M4";
+        pistolShot = Resources.Load<AudioClip>("Audio/Weapons/Pistol");
+        sniperShot = Resources.Load<AudioClip>("Audio/Weapons/SR");
+        arShot = Resources.Load<AudioClip>("Audio/Weapons/AR");
+        knifeSwing = Resources.Load<AudioClip>("Audio/Weapons/Knife");
+        reloadAudio = gameObject.AddComponent<AudioSource>();
+        reloadAudio.playOnAwake = false;
+        reloadAudio.loop = false;
+        reloadAudio.spatialBlend = 0f;
+        reloadAudio.volume = .8f;
+        reloadAudio.clip = Resources.Load<AudioClip>("Audio/Weapons/Reload");
+        shotAudio = gameObject.AddComponent<AudioSource>();
+        shotAudio.playOnAwake = false;
+        shotAudio.loop = false;
+        shotAudio.spatialBlend = 0f;
+        shotAudio.volume = .8f;
+        offlinePrimary = WeaponDefinitions.NormalizePrimary(PlayerPrefs.GetString("PrimaryWeapon", "M4"));
         for (int slot = 1; slot <= 3; slot++)
         {
             var spec = WeaponDefinitions.Get(OfflineCode(slot));
@@ -27,7 +49,17 @@ public class WeaponController : MonoBehaviour
             offlineReserve[slot] = spec.Capacity * Mathf.Max(0, spec.Magazines - 1);
         }
         var canvas = MatchScreenUI.CreateCanvas(transform, "Weapon feedback", 25);
-        swingText = MatchScreenUI.Text(canvas.transform, "", -30, 100);
+        feedback = canvas.gameObject;
+        var scaler = canvas.GetComponent<CanvasScaler>();
+        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+        scaler.referenceResolution = new Vector2(1920, 1080);
+        scaler.matchWidthOrHeight = .5f;
+        var rect = new GameObject("Knife and slash trail", typeof(RectTransform)).GetComponent<RectTransform>();
+        rect.SetParent(canvas.transform, false);
+        rect.anchorMin = rect.anchorMax = new Vector2(.5f, .5f);
+        rect.sizeDelta = new Vector2(1920, 1080);
+        knifeView = rect.gameObject.AddComponent<KnifeView>();
+        knifeView.raycastTarget = false;
     }
 
     private readonly System.Collections.Generic.Dictionary<string, float> testSpeeds = new System.Collections.Generic.Dictionary<string, float>();
@@ -53,11 +85,53 @@ public class WeaponController : MonoBehaviour
 
     string OfflineCode(int slot) => slot == 1 ? offlinePrimary : slot == 2 ? "PISTOL" : "KNIFE";
 
-    public void ShowKnifeSwing() { swingUntil = Time.unscaledTime + .16f; }
+    public void ShowKnifeSwing()
+    {
+        if (!CanShowKnife()) return;
+        knifeView?.SetVisible(true);
+        knifeView?.Swing();
+        if (knifeSwing != null && shotAudio != null) shotAudio.PlayOneShot(knifeSwing);
+        GetComponentInChildren<PlayerAvatarMotion>()?.PlayKnifeAttack();
+    }
+
+    bool CanShowKnife()
+    {
+        if (!isActiveAndEnabled || !BattleIntro.ControlsEnabled || playerCamera == null) return false;
+        var network = UdpNetworkClient.Instance;
+        if (network != null && !network.IsOfflineTest)
+            return !network.IsSpectating && network.BattleStarted && network.LocalHp > 0 && network.LocalWeapon == "KNIFE";
+        return TestWeapon == "KNIFE";
+    }
+
+    void LateUpdate()
+    {
+        knifeView?.SetVisible(CanShowKnife());
+        var network = UdpNetworkClient.Instance;
+        bool reloading = false;
+        if (BattleIntro.ControlsEnabled && playerCamera != null)
+        {
+            if (network == null || network.IsOfflineTest)
+                reloading = offlineReloadEnds > Time.unscaledTime;
+            else if (!network.IsSpectating && network.BattleStarted && network.LocalHp > 0)
+                reloading = network.PlayerStates.TryGetValue(network.PlayerId, out var own) && own.Reloading;
+        }
+        // Follow the confirmed reload state so repeated button presses do not restart the sound.
+        if (reloading && !wasReloading && reloadAudio != null && reloadAudio.clip != null)
+            reloadAudio.Play();
+        if (!reloading && wasReloading && reloadAudio != null) reloadAudio.Stop();
+        wasReloading = reloading;
+    }
+    void OnDisable()
+    {
+        knifeView?.SetVisible(false);
+        if (shotAudio != null) shotAudio.Stop();
+        if (reloadAudio != null) reloadAudio.Stop();
+        wasReloading = false;
+    }
+    void OnDestroy() { if (feedback != null) Destroy(feedback); }
 
     void Update()
     {
-        if (swingText != null) swingText.text = Time.unscaledTime < swingUntil ? "/" : "";
         if (!BattleIntro.ControlsEnabled || playerCamera == null) return;
         var network = UdpNetworkClient.Instance;
         if (network != null && network.IsOfflineTest) network = null;
@@ -109,6 +183,9 @@ public class WeaponController : MonoBehaviour
 
     void Shoot(WeaponDefinition spec)
     {
+        // Update has already checked ammunition, reload state and the firing interval.
+        var shotClip = spec.Code == "PISTOL" ? pistolShot : spec.Code == "SNIPER" ? sniperShot : (spec.Code == "M4" || spec.Code == "SMG") ? arShot : null;
+        if (shotClip != null && shotAudio != null) shotAudio.PlayOneShot(shotClip);
         Ray ray = playerCamera.ViewportPointToRay(new Vector3(.5f, .5f, 0));
         float worldDistance = Mathf.Min(range, spec.Range);
         RaycastHit? worldHit = null;

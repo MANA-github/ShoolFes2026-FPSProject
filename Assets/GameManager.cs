@@ -30,7 +30,7 @@ public class GameManager : MonoBehaviour
 
     public void StartMatch()
     {
-        SceneManager.LoadScene("testStage");
+        SceneManager.LoadScene("Map_2v2_FPS_Greybox(ver1.1)");
     }
 
     public void QuitGame()

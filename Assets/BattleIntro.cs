@@ -20,9 +20,15 @@ public class BattleIntro : MonoBehaviour
     {
         if (mode != LoadSceneMode.Single) return;
         ControlsEnabled = false;
-        bool field = scene.name == "testStage";
+        bool field = (scene.name == "testStage" || scene.name == "Map_2v2_FPS_Greybox(ver1.1)");
         Cursor.lockState = field ? CursorLockMode.Locked : CursorLockMode.None;
         Cursor.visible = !field;
+        if (field) new GameObject("Kill log HUD").AddComponent<KillLogHUD>();
+        if (field && UdpNetworkClient.Instance != null && UdpNetworkClient.Instance.IsSpectating)
+        {
+            SpectatorCamera.Create();
+            return;
+        }
         if (field) new GameObject("BattleIntro").AddComponent<BattleIntro>();
         if (scene.name == "Lobby") new GameObject("LobbyWeaponSelector").AddComponent<LobbyWeaponSelector>();
     }
@@ -31,7 +37,10 @@ public class BattleIntro : MonoBehaviour
     {
         Canvas canvas = MatchScreenUI.CreateCanvas(transform, "Battle intro", 200);
         Image shade = MatchScreenUI.Panel(canvas.transform, new Color(0.2f, 0.2f, 0.2f, 0.78f));
-        TMP_Text label = MatchScreenUI.Text(canvas.transform, "WAITING FOR OPPONENT...", 0, 58);
+        TMP_Text label = MatchScreenUI.Text(canvas.transform, "WAITING FOR PLAYERS...", 0, 58);
+        label.rectTransform.sizeDelta = new Vector2(1600, 340);
+        TMP_Text heading = MatchScreenUI.Text(canvas.transform, "", 220, 42);
+        TMP_Text hint = MatchScreenUI.Text(canvas.transform, "", -205, 32);
         // Let scene Start methods finish placing the player before reporting readiness.
         yield return null;
         UdpNetworkClient network = UdpNetworkClient.Instance;
@@ -56,20 +65,36 @@ public class BattleIntro : MonoBehaviour
                     nextReady = Time.unscaledTime + 0.5f;
                 }
                 float countdown = network.BattleCountdown;
-                label.text = countdown < 0f ? "WAITING FOR OPPONENT..."
-                    : countdown > 1f ? $"ROUND {network.CurrentRound}\n{Mathf.CeilToInt(countdown - 1f)}"
-                    : "Battle start";
+                bool teamMatch = network.MatchPlayerCount == 4;
+                Color teamColor = network.LocalTeam == 1 ? new Color(.25f, .65f, 1f) : new Color(1f, .3f, .3f);
+                string teamName = network.LocalTeam == 1 ? "BLUE TEAM" : "RED TEAM";
+                bool revealTeam = teamMatch && (countdown < 0 || countdown > 6f);
+                heading.text = revealTeam ? $"YOUR TEAM  |  YOU ARE User{network.PlayerId}" : $"ROUND {network.CurrentRound}  |  YOU ARE User{network.PlayerId}";
+                label.fontSize = revealTeam ? 118 : countdown < 0 ? 58 : 160;
+                label.color = revealTeam ? teamColor : Color.white;
+                label.text = revealTeam ? teamName : countdown < 0 ? "WAITING FOR PLAYERS..."
+                    : countdown > 0 ? Mathf.Clamp(Mathf.CeilToInt(countdown / 2f), 1, 3).ToString() : "READY";
+                hint.text = countdown < 0 ? (teamMatch ? "WAITING FOR PLAYERS..." : "")
+                    : revealTeam ? "2 vs 2" : teamMatch ? teamName : "";
+                hint.color = teamMatch && !revealTeam ? teamColor : Color.white;
+                shade.color = revealTeam ? new Color(teamColor.r * .18f, teamColor.g * .18f, teamColor.b * .18f, .92f)
+                    : new Color(.08f, .09f, .12f, .7f);
                 yield return null;
             }
         }
         else
         {
             // Also supports playing the field directly in the Unity editor.
-            label.text = "READY";
-            yield return new WaitForSecondsRealtime(2f);
-            label.text = "Battle start";
-            yield return new WaitForSecondsRealtime(1f);
+            label.fontSize = 160;
+            for (int count = 3; count >= 1; count--)
+            {
+                label.text = count.ToString();
+                yield return new WaitForSecondsRealtime(2f);
+            }
         }
+        heading.text = hint.text = "";
+        label.fontSize = 80;
+        label.color = Color.white;
         label.text = "Battle start";
         // Ensure the start message has been rendered before enabling input.
         yield return null;

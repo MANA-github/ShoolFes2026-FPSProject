@@ -35,8 +35,7 @@ public class OfflineTestHUD : MonoBehaviour
         if (FpsInput.DecreaseSpeedPressed) weapon.AdjustTestSpeed(-5f);
         bool knife = weapon.TestWeapon == "KNIFE";
         status.text = knife ? "KNIFE | Melee" :
-            $"{weapon.TestWeapon}  {weapon.TestAmmo} / {weapon.TestReserve}  |  Speed: {weapon.TestBulletSpeed:0.#} m/s"
-            + (weapon.TestReloading ? "  RELOADING..." : "");
+            $"{WeaponDefinitions.DisplayName(weapon.TestWeapon)}  |  Speed: {weapon.TestBulletSpeed:0.#} m/s";
         if (FpsInput.HasGamepad) status.text += "\nR2 Fire | L2 Aim | Square Reload | Triangle/R1 Next | L1 Previous | R3 Knife";
     }
 }

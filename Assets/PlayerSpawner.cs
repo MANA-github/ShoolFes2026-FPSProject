@@ -15,6 +15,11 @@ public class PlayerSpawner : MonoBehaviour
 
     void Start()
     {
+        if (UdpNetworkClient.Instance != null && UdpNetworkClient.Instance.IsSpectating)
+        {
+            if (player != null) player.gameObject.SetActive(false);
+            return;
+        }
         SpawnPlayer();
     }
 
@@ -55,11 +60,11 @@ public class PlayerSpawner : MonoBehaviour
                 break;
 
             case 3:
-                spawnPoint = spawnPoint3;
+                spawnPoint = spawnPoint3 != null ? spawnPoint3 : spawnPoint1;
                 break;
 
             case 4:
-                spawnPoint = spawnPoint4;
+                spawnPoint = spawnPoint4 != null ? spawnPoint4 : spawnPoint2;
                 break;
 
             default:
@@ -110,7 +115,8 @@ public class PlayerSpawner : MonoBehaviour
 
         // 位置と向きをSpawnPointに合わせる
         player.SetPositionAndRotation(
-            spawnPoint.position,
+            // IDs 1/3 are blue; 2/4 are red. Spawn partners beside their team base.
+            spawnPoint.position + ((playerId == 3 && spawnPoint3 == null) || (playerId == 4 && spawnPoint4 == null) ? spawnPoint.right * 2f : Vector3.zero),
             spawnPoint.rotation
         );
 
@@ -120,6 +126,12 @@ public class PlayerSpawner : MonoBehaviour
             controller.enabled = true;
         }
 
+
+        PlayerAvatar.Attach(player, true);
+        if (player.GetComponent<PlayerWeaponHUD>() == null)
+            player.gameObject.AddComponent<PlayerWeaponHUD>();
+        if (player.GetComponent<PlayerHealthBar>() == null)
+            player.gameObject.AddComponent<PlayerHealthBar>();
 
         if (UdpNetworkClient.Instance.IsOfflineTest)
         {

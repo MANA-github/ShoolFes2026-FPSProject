@@ -62,12 +62,14 @@ public class PlayerReplication : MonoBehaviour
             }
             remote.SetState(pair.Value);
         }
-        bool reloading = network.PlayerStates.TryGetValue(network.PlayerId, out var own) && own.Reloading;
-        string weapon = network.LocalWeapon;
-        string ammo = own == null ? "" : own.Slot == 3 ? "MELEE"
-            : $"{own.Ammo} / {own.Capacity}   RESERVE {own.Reserve}";
-        status.text = $"HP {network.LocalHp} / 100     [{network.LocalSlot}] {weapon}     {ammo}"
-            + (reloading ? "  RELOADING..." : "") + (FpsInput.HasGamepad ? "\nR2 Fire | L2 Aim | Square Reload | Triangle/R1 Next | L1 Previous | R3 Knife"
+        string weapon = WeaponDefinitions.DisplayName(network.LocalWeapon);
+        if (network.LocalHp <= 0)
+        {
+            status.text = "ELIMINATED - WAITING FOR YOUR TEAM";
+            return;
+        }
+        status.text = $"{(network.LocalTeam == 1 ? "BLUE" : "RED")} TEAM    [{network.LocalSlot}] {weapon}"
+            + (FpsInput.HasGamepad ? "\nR2 Fire | L2 Aim | Square Reload | Triangle/R1 Next | L1 Previous | R3 Knife"
                 : "\n[1] MAIN   [2] PISTOL   [3] KNIFE   [R] RELOAD");
     }
 
@@ -84,3 +86,4 @@ public class PlayerReplication : MonoBehaviour
             if (remote != null) Destroy(remote.gameObject);
     }
 }
+
